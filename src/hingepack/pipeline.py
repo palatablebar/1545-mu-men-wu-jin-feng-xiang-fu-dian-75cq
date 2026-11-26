@@ -7,6 +7,7 @@ from .scan_cutoffs import service as cohort_service
 from .kit_vectors import service as feature_service
 from .hardware_medoids import service as model_service
 from .kit_evaluation import service as calibration_service
+from .kit_promotion import service as promotion_service
 from .retail_mix import service as monitor_service
 from .bench_recount import service as dispatch_service
 from .seal_certificate import service as audit_service
@@ -50,8 +51,9 @@ def stage_at(index, details, records, issues=()):
     return {'key': code, 'title': title, 'summary': details, 'records': list(records), 'errors': list(issues)}
 
 
-def rows_for(plan, scored, vectors):
+def rows_for(plan, scored, vectors, promotion=None):
     by_key = {item.key: item for item in scored}
+    states = promotion.by_cohort() if promotion is not None else {}
     factor_names = ('应装件均重', '可能缺件占比', '非标件浓度', '重复扫占比', '补领占比')
     order = []
     for job in plan.jobs:
@@ -62,11 +64,19 @@ def rows_for(plan, scored, vectors):
         else:
             driver = ' · '.join(f'{amount:+.2f}' for amount in point.contributions)
         interval = ('–' if job.lower is None else f'{job.lower:.2f}–{job.upper:.2f}')
+        record = states.get(job.cohort)
         order.append({'key': job.key, 'zone': job.cohort, 'estimate': job.estimate, 'interval': interval,
                       'state': job.state, 'cost': job.cost, 'reason': job.reason, 'evidence': job.summary,
                       'drivers': driver, 'missing': len(point.missing), 'hits': list(job.rule_hits),
                       'measurements': dict(zip(('scan_count', 'expected', 'mass_g', 'variant', 'partial', 'scan_repeat'), point.input_values, strict=True)),
-                      'unmeasured': list(point.missing), 'operations': feature_service.business_factors(vectors[job.key])})
+                      'unmeasured': list(point.missing), 'operations': feature_service.business_factors(vectors[job.key]),
+                      'promotion': None if record is None else {
+                          'state': record.state, 'reason': record.reason,
+                          'source': record.calibration_source, 'stamp': record.calibration_stamp,
+                          'normal': len(record.replay.normal), 'abnormal': len(record.replay.abnormal),
+                          'late': record.replay.late, 'censored': record.replay.censored,
+                          'reused': record.replay.reused, 'borrowed': len(record.borrowed),
+                          'detected': record.detected}})
     return order
 
 
@@ -97,13 +107,22 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     retrospective = model_service.predict(kernel, features.replay, state.fingerprint)
     calibration = model_service.predict(kernel, features.calibration, state.fingerprint)
     fitted_calibration = calibration_service.prepare_verification(calibration)
-    evaluated = calibration_service.validate_predictions(retrospective, fitted_calibration)
+    excluded_outcomes = promotion_service.evidence_exclusions(intake.entries, window_rule, as_of)
+    promotion = promotion_service.plan_promotions(
+        training=features.train, calibration=calibration, replay=retrospective, live=scored,
+        late_entries=excluded_outcomes,
+        centroids=promotion_service.cohort_centroids(
+            [*features.train, *features.calibration, *features.live]))
+    # Replay and live checks share one calibration object per cohort.
+    evaluated = promotion_service.validate_by_cohort(retrospective, promotion, fitted_calibration)
     performance = calibration_service.performance(evaluated)
-    checked_live = calibration_service.validate_predictions(scored, fitted_calibration)
+    checked_live = promotion_service.validate_by_cohort(scored, promotion, fitted_calibration)
     baseline = monitor_service.fit_baseline(features.train, state.fingerprint)
-    drift = monitor_service.scan_current(baseline, features.live, state.fingerprint)
+    drift = monitor_service.scan_current(baseline, features.live, state.fingerprint,
+                                         recognized=promotion.promoted_cohorts())
     coverage = monitor_service.coverage_by_group(features.calibration, features.live)
-    allocation = dispatch_service.plan_jobs(checked_live, drift.domain, capacity, mode)
+    attention = promotion_service.attention_reasons(scored, promotion, drift.domain)
+    allocation = dispatch_service.plan_jobs(checked_live, attention, capacity, mode)
     closed = audit_service.close_batch(documents, intake, windows, allocation, state.fingerprint, kernel.name, mode)
     states = dict(closed.totals.states)
     overview = [
@@ -114,7 +133,7 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         {'label': '额度结余', 'value': allocation.balance},
     ]
     vectors = {item.key: item for item in features.live}
-    row_list = rows_for(allocation, scored, vectors)
+    row_list = rows_for(allocation, scored, vectors, promotion)
     operating_rows = dispatch_service.operating_ledger(row_list)
     overtime = calibration_service.boundary_diagnostics(evaluated, 0.57)
     sector = calibration_service.sector_replay(evaluated, 0.57)
@@ -123,6 +142,8 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     features_glance = feature_service.feature_evidence(state) + feature_service.measure_review(features)
     weight_rows = [{'量测': key, '取值': value} for key, value in kernel.evidence]
     ignored = [issue.evidence() for issue in intake.issues]
+    promoted_count = sum(record.promoted for record in promotion.records)
+    promotion_detail = promotion.evidence()
     details = [
         stage_at(0, f'接收 {intake.source_rows} 条，采用 {len(intake.entries)} 条', intake_service.preliminary_evidence(intake), ignored),
         stage_at(1, f'拟合 {len(windows.train)} 条，校准 {len(windows.calibration)} 条，回放 {len(windows.replay)} 条', cohort_service.window_evidence(windows) + cohort_service.readiness_evidence(windows, as_of)),
@@ -131,14 +152,18 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         stage_at(4, f'{fitted_calibration.method} · {performance.status} · {performance.count} 条回放实绩', calibration_service.calibration_evidence(performance) + [overtime] + sector),
         stage_at(5, f'{drift.status} · {len(drift.domain)} 张单据需外推判读', monitor_service.shift_evidence(drift, coverage) + operating_shift),
         stage_at(6, f'本班占用 {allocation.capacity-allocation.balance} / {allocation.capacity} 个工位单位', dispatch_service.action_evidence(allocation) + dispatch_service.operating_group(checked_live, allocation)),
-        stage_at(7, f'处置凭证 {closed.stamp} · 额度守恒', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单']),
+        stage_at(7, f'处置凭证 {closed.stamp} · 额度守恒', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单'] + field_evidence['转正核对']),
     ]
+    details[4]['promotion'] = promotion_detail
+    details[4]['promotion_summary'] = f'临时区 {len(promotion.records)} 个，已转正 {promoted_count} 个'
     details[6]['operating_rows'] = operating_rows
     details[6]['operating_title'] = '封箱差分簿'
     points = [{'label': row['key'], 'value': row['estimate'], 'state': row['state'], 'zone': row['zone'],
                'upper': row['interval'], 'cost': row['cost']} for row in sorted(row_list, key=lambda row: row['key'])]
     def estimate(vector):
-        return calibration_service.check_point(model_service.predict_one(kernel, vector), fitted_calibration).estimate
+        record = promotion.by_cohort().get(vector.cohort)
+        anchor = record.verification if record is not None and record.promoted else fitted_calibration
+        return calibration_service.check_point(model_service.predict_one(kernel, vector), anchor).estimate
 
     # Compare interventions against frozen features, model and calibration;
     # scenario estimates never overwrite the base ticket or its decision.
@@ -157,7 +182,9 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
  'mass_g': ('箱内五金重量', 'g'),
  'variant': ('非标配件类型', '类'),
  'partial': ('补领单数', '单'),
- 'scan_repeat': ('重复扫描', '次')}, 'metrics': overview, 'performance': replay_metrics(performance), 'rows': row_list, 'series': points}
+ 'scan_repeat': ('重复扫描', '次')}, 'metrics': overview, 'promotion': promotion_detail,
+              'promotion_summary': f'临时区 {len(promotion.records)} 个，已转正 {promoted_count} 个',
+              'performance': replay_metrics(performance), 'rows': row_list, 'series': points}
     return overview_report
 
 

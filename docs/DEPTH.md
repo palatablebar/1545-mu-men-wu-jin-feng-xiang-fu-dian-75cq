@@ -13,6 +13,7 @@ AI/ML · 传统ML · 中型
 | M3 | 五金特征 | 原始数据到特征 | `src/hingepack/kit_vectors/service.py` | `tests/test_kit_vectors.py` |
 | M4 | 箱型聚类 | 训练及可重复推断 | `src/hingepack/hardware_medoids/service.py` | `tests/test_hardware_medoids.py` |
 | M5 | 箱型实绩 | 回放误差及可信区间 | `src/hingepack/kit_evaluation/service.py` | `tests/test_kit_evaluation.py` |
+| M5b | 临时区转正 | 独立回放与校准借单 | `src/hingepack/kit_promotion/service.py` | `tests/test_kit_promotion.py` |
 | M6 | 货型差异 | 差异定位和外推审查 | `src/hingepack/retail_mix/service.py` | `tests/test_retail_mix.py` |
 | M7 | 封箱复点 | 硬规则与额度分配 | `src/hingepack/bench_recount/service.py` | `tests/test_bench_recount.py` |
 | M8 | 封签记录 | 单据及额度证据 | `src/hingepack/seal_certificate/service.py` | `tests/test_seal_certificate.py` |
@@ -30,3 +31,9 @@ AI/ML · 传统ML · 中型
 | TRAP-44 | 校准样本不足 | 分派前转人工判读并保留原因 | `src/hingepack/kit_evaluation/service.py` | `tests/test_kit_evaluation.py::test_empty_calibration_requires_review` |
 | TRAP-53 | 单条推断与混批 | 复用冻结参数，各条估计完全一致 | `src/hingepack/hardware_medoids/service.py` | `tests/test_hardware_medoids.py::test_input_batch_invariance` |
 | TRAP-54 | 特征版本与模型不配对 | 拒绝继续推断并要求重拟合 | `src/hingepack/hardware_medoids/service.py` | `tests/test_hardware_medoids.py::test_mismatched_model_input_version_fails` |
+| TRAP-55 | 临时区缺异常回放 | 只有正常实绩不能转正，留人工 | `src/hingepack/kit_promotion/service.py` | `tests/test_kit_promotion.py::test_missing_abnormal_replay_stays_manual` |
+| TRAP-56 | 校准单被当成回放证据 | 校准用过的箱单不计回放，异常漏检继续人工 | `src/hingepack/kit_promotion/service.py` | `tests/test_kit_promotion.py::test_calibration_used_orders_do_not_count_as_replay` |
+| TRAP-57 | 迟到实绩混入当班 | 迟到实绩不计本班证据 | `src/hingepack/kit_promotion/service.py` | `tests/test_promotion_pipeline.py::test_late_abnormal_result_is_not_replay_evidence` |
+| TRAP-58 | 回放与当班各用一份校准 | 同一箱型共用同一校准凭证 | `src/hingepack/kit_promotion/service.py` | `tests/test_kit_promotion.py::test_replay_and_live_share_one_calibration` |
+| TRAP-59 | 已转正箱型分布偏移 | 偏离训练邻域仍转人工 | `src/hingepack/kit_promotion/service.py` | `tests/test_promotion_pipeline.py::test_promoted_box_outside_training_neighbourhood_goes_manual` |
+| TRAP-60 | 新区校准单不足 | 仅借最近老区箱单到可用为止 | `src/hingepack/kit_promotion/service.py` | `tests/test_kit_promotion.py::test_borrow_takes_nearest_old_area_until_usable` |

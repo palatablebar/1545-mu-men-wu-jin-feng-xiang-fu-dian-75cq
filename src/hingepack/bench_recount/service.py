@@ -1,5 +1,6 @@
 from .operating_ledger import operating_ledger
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from math import exp, isfinite
 
 from .contracts import RuleNotice, Job, Plan, Policy, RISK_CUTOFF
@@ -56,8 +57,7 @@ def recommend(assessment, attention, policy):
         summary = domain_codes[0].meaning
     elif raw.key in attention or assessment.uncertain:
         state = '人工判读'
-        reason = 'OUT_OF_REFERENCE' if raw.key in attention else 'INSUFFICIENT_CALIBRATION'
-        summary = '分布偏移或校准量不足，需核对原始单据'
+        reason, summary = review_reason(attention, raw.key, assessment.uncertain)
     elif domain_codes or estimate >= policy.trigger:
         state = '候选'
         reason = domain_codes[0].rule_id if domain_codes else 'ABOVE_TRIGGER'
@@ -68,6 +68,14 @@ def recommend(assessment, attention, policy):
         summary = '保留记录并等待下一次巡查'
     return Job(raw.key, raw.cohort, round(estimate, 4), assessment.lower, assessment.upper, cost,
                state, reason, summary, round(level, 5), tuple(item.rule_id for item in domain_codes))
+
+
+def review_reason(attention, key, uncertain):
+    if isinstance(attention, Mapping) and key in attention:
+        return attention[key]
+    if uncertain:
+        return 'INSUFFICIENT_CALIBRATION', '分布偏移或校准量不足，需核对原始单据'
+    return 'OUT_OF_REFERENCE', '分布偏移或校准量不足，需核对原始单据'
 
 
 def allocate(assessments, attention, policy):
@@ -109,7 +117,7 @@ def allocate(assessments, attention, policy):
 
 
 def plan_jobs(assessments, attention, capacity, mode='balanced'):
-    return allocate(assessments, frozenset(attention), Policy.select(capacity, mode))
+    return allocate(assessments, attention, Policy.select(capacity, mode))
 
 
 def action_evidence(plan):

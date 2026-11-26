@@ -46,3 +46,22 @@ def document_control(rows):
         note = register_seal_certificate(row['measurements'], row['estimate'])
         register.append({'单号': row['key'], '区段': row['zone'], '处置': row['state'], **note})
     return register
+
+
+def promotion_ledger(rows):
+    """Per-box promotion basis and disposition for the signed export."""
+    register = []
+    for row in rows:
+        basis = row.get('promotion')
+        if not basis:
+            continue
+        register.append({
+            '单号': row['key'], '作业区': row['zone'],
+            '箱型处置': basis['state'], '转正依据': basis['reason'],
+            '独立回放正常': basis['normal'], '独立回放异常': basis['abnormal'],
+            '迟到实绩排除': basis['late'], '校准复用排除': basis['reused'],
+            '校准来源': basis['source'], '借用校准单': basis['borrowed'],
+            '校准凭证': basis['stamp'], '异常回放命中': basis['detected'],
+            '当班处置': row['state'], '当班原因': row['reason'],
+        })
+    return register

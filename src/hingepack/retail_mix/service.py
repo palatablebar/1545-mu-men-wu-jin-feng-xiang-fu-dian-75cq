@@ -22,13 +22,15 @@ def fit_baseline(features, signature):
     return ReferenceProfile(signature, (tuple(value for _,value in domain),boundary), tuple(local),len(features))
 
 
-def scan_current(reference, points, signature):
+def scan_current(reference, points, signature, *, recognized=frozenset()):
     if signature!=reference.signature:
         raise ValueError('邻近样本版本已撤销，需重建')
     if not points:
         return ShiftReport(0,(),(),(),'NO_CURRENT_RECORDS')
     archive, cutoff = reference.bands
-    unrecognized = {row.cohort for row in points}.difference(reference.cohorts)
+    # Promoted temporary areas are registered cohorts even though training never saw them.
+    known = set(reference.cohorts).union(recognized)
+    unrecognized = {row.cohort for row in points}.difference(known)
     distances = {row.key:min(l1_distance(vector,row.values) for vector in archive) for row in points}
     manual = {item.key for item in points if len(item.excursions)>=2 or len(item.missing)>=2 or item.cohort in unrecognized}
     rare = [item.key for item in points if distances[item.key]>cutoff]

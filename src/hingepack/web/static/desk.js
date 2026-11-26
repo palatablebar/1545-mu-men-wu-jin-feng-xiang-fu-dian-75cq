@@ -75,6 +75,16 @@ function showTables(target, records, options={}) {
 
 function renderMeasurements(card, row) {
     const labels = ledger.measures;
+    if (row.promotion) {
+        const promo = node('h3','箱型转正依据','inner-heading');
+        const facts = node('dl',undefined,'record-fields');
+        const info = row.promotion;
+        facts.append(node('dt','箱型处置'),node('dd',`${info.state} · ${info.reason}`));
+        facts.append(node('dt','校准来源'),node('dd',`${info.source}（借用 ${info.borrowed} 单）`));
+        facts.append(node('dt','独立回放'),node('dd',`正常 ${info.normal} · 异常 ${info.abnormal} · 命中 ${info.detected} · 迟到 ${info.late} · 校准复用 ${info.reused}`));
+        facts.append(node('dt','校准凭证'),node('dd',info.stamp ?? '—'));
+        card.append(promo,facts);
+    }
     const snapshot = node('dl',undefined,'record-fields');
     for (const [key,value] of Object.entries(row.measurements)) {
         snapshot.append(node('dt',labels[key][0]),node('dd',row.unmeasured.includes(key) ? `未报，拟合补值 ${valueOf(value)} ${labels[key][1]}` : `${valueOf(value)} ${labels[key][1]}`));

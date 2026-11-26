@@ -5,7 +5,7 @@ import json
 from itertools import chain
 
 from .contracts import BatchReceipt, LedgerCheck, POLICY_VERSION
-from .control import accountable_plan, document_control
+from .control import accountable_plan, document_control, promotion_ledger
 
 
 def compact(value):
@@ -87,7 +87,7 @@ def sign_field_evidence(rows, allocation):
     original = {job.key: job.cost for job in allocation.jobs if job.state == '已分派'}
     if selected != original:
         raise ArithmeticError('分派凭证与作业单互相矛盾')
-    return {'工位使用':spent, '执行业务单':document_control(rows)}
+    return {'工位使用':spent, '执行业务单':document_control(rows), '转正核对':promotion_ledger(rows)}
 
 
 def intervention_summary(rows):
